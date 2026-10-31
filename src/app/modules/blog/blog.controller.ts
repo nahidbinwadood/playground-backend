@@ -7,8 +7,37 @@ import { AppError } from '../../errorHelpers/appError';
 import { isValidObjectId, mongo } from 'mongoose';
 
 // get all blogs — public: published only ==>
+// When pagination/search/category query params are present the response is the
+// paginated envelope ({ docs, totalDocs, limit, page, totalPages, ... });
+// otherwise the full published list is returned for backwards compatibility.
 const getAllBlogs = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
+    const page = parseInt(req.query.page as string, 10);
+    const limit = parseInt(req.query.limit as string, 10);
+    const search = (req.query.search as string) || undefined;
+    const category = (req.query.category as string) || undefined;
+
+    const wantsPagination = !!(page && !isNaN(page)) || !!(limit && !isNaN(limit)) || search || category;
+
+    if (wantsPagination) {
+      const response = await BlogServices.getAllBlogsPaginated({
+        page: isNaN(page) ? 1 : page,
+        limit: isNaN(limit) ? 10 : limit,
+        search,
+        category,
+        includeDrafts: false,
+      });
+
+      sendResponse(res, {
+        success: true,
+        statusCode: httpStatusCode.OK,
+        message: 'All Blogs Data fetched successfully',
+        data: response,
+      });
+
+      return;
+    }
+
     const response = await BlogServices.getAllBlogs({ includeDrafts: false });
 
     sendResponse(res, {
@@ -21,8 +50,36 @@ const getAllBlogs = catchAsync(
 );
 
 // get all blogs including drafts — admin table and the note form's picker ==>
+// Same pagination/search/category query params as GET /blogs; drafts are included
+// when any of those params are present (envelope) or the full list otherwise.
 const getAllBlogsAdmin = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
+    const page = parseInt(req.query.page as string, 10);
+    const limit = parseInt(req.query.limit as string, 10);
+    const search = (req.query.search as string) || undefined;
+    const category = (req.query.category as string) || undefined;
+
+    const wantsPagination = !!(page && !isNaN(page)) || !!(limit && !isNaN(limit)) || search || category;
+
+    if (wantsPagination) {
+      const response = await BlogServices.getAllBlogsPaginated({
+        page: isNaN(page) ? 1 : page,
+        limit: isNaN(limit) ? 10 : limit,
+        search,
+        category,
+        includeDrafts: true,
+      });
+
+      sendResponse(res, {
+        success: true,
+        statusCode: httpStatusCode.OK,
+        message: 'All Blogs With Drafts Fetched Successfully',
+        data: response,
+      });
+
+      return;
+    }
+
     const response = await BlogServices.getAllBlogs({ includeDrafts: true });
 
     sendResponse(res, {

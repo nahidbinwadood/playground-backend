@@ -11,6 +11,9 @@ import multerUpload from '../../middlewares/multer-upload';
 const router = Router();
 
 // get all blogs — public: published only ==>
+// Also accepts pagination + search + category query params:
+//   page, limit, search (title/excerpt substring), category (Category _id)
+// When none of those are present the full published list is returned (backwards compatible).
 router.get('/', BlogControllers.getAllBlogs);
 
 // get all blogs including drafts — admin only; declared BEFORE /:slug so

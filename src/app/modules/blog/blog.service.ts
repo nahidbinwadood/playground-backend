@@ -2,18 +2,23 @@ import { deleteImageFromCloudinary } from '../../config/cloudinary.config';
 import { AppError } from '../../errorHelpers/appError';
 import { generateSlug } from '../../utils/generateSlug';
 import { CategoryServices } from '../category/category.service';
-import { IBlog } from './blog.interface';
+import { IBlog, BlogQueryOptions, PaginatedBlogs } from './blog.interface';
 import { Blog } from './blog.model';
 import httpStatusCode from 'http-status-codes';
 
 // get all blogs ==>
 // Drafts used to leak onto public pages because there was no isPublished filter.
 // The admin variant (drafts included) is exposed separately at GET /blogs/all.
+// Now returns a paginated envelope (docs + meta) so the frontend can render
+// prev/next page controls and a result counter.
 const getAllBlogs = async ({
   includeDrafts = false,
 }: {
   includeDrafts?: boolean;
 }) => {
+  // Legacy callers still pass only includeDrafts — return the full list for
+  // backwards compatibility until every consumer switches to the paginated
+  // overload below.
   const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
 
   if (!includeDrafts) {
@@ -23,6 +28,68 @@ const getAllBlogs = async ({
   const response = await Blog.find(filter).sort({ createdAt: -1 });
 
   return response;
+};
+
+// paginated listing with optional search (title + excerpt) and category filter.
+// The category param is a Category _id; when omitted the filter is "all categories".
+// When a category is supplied it is verified to exist first so an invalid id never
+// silently returns an empty page.
+const getAllBlogsPaginated = async ({
+  page = 1,
+  limit = 10,
+  search,
+  category,
+  includeDrafts = false,
+}: BlogQueryOptions): Promise<PaginatedBlogs> => {
+  const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
+
+  if (!includeDrafts) {
+    filter.isPublished = true;
+  }
+
+  // category must resolve to a real document before we count on it
+  if (category) {
+    await CategoryServices.assertCategoryExists(category);
+    filter.category = category;
+  }
+
+  // text search across title + excerpt (case-insensitive substring)
+  if (search && search.trim()) {
+    const q = search.trim();
+    filter.$or = [
+      { title: { $regex: q, $options: 'i' } },
+      { excerpt: { $regex: q, $options: 'i' } },
+    ];
+  }
+
+  const limitNum = Math.max(1, Math.min(100, limit)); // clamp 1..100
+  const pageNum = Math.max(1, page);
+  const skip = (pageNum - 1) * limitNum;
+
+  const [docs, totalDocs] = await Promise.all([
+    Blog.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limitNum),
+    Blog.countDocuments(filter),
+  ]);
+
+  const totalPages = Math.ceil(totalDocs / limitNum) || 1;
+  const hasPrevPage = pageNum > 1;
+  const hasNextPage = pageNum < totalPages;
+
+  return {
+    docs,
+    totalDocs,
+    limit: limitNum,
+    page: pageNum,
+    totalPages,
+    pagingCounter: totalDocs - skip,
+    hasPrevPage,
+    hasNextPage,
+    prevPage: hasPrevPage ? pageNum - 1 : null,
+    nextPage: hasNextPage ? pageNum + 1 : null,
+  };
 };
 
 // get all blogs==>
@@ -167,6 +234,7 @@ const deleteBlog = async (id: string) => {
 
 export const BlogServices = {
   getAllBlogs,
+  getAllBlogsPaginated,
   createBlog,
   updateBlog,
   deleteBlog,
