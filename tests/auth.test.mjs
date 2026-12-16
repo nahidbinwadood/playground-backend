@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/app';
 import { LoginAttempt } from '../src/app/modules/auth/auth.model';
 import { User } from '../src/app/modules/user/user.model';
-import { verifyToken } from '../src/app/utils/jwt';
+import { generateToken, verifyToken } from '../src/app/utils/jwt';
 import { PASSWORD, createUser, login } from './helpers.mjs';
 
 const EMAIL = 'member@auth.test';
@@ -51,6 +51,58 @@ describe('auth', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.password).toBeUndefined();
     expect(await LoginAttempt.countDocuments({ email: EMAIL })).toBe(0);
+  });
+
+  it('a user with no stored password fails login like a wrong password and counts toward lockout', async () => {
+    const email = 'nopassword@auth.test';
+    await User.create({
+      name: 'No Password',
+      email,
+      role: 'user',
+    });
+    expect((await User.findOne({ email }).lean()).password).toBeUndefined();
+
+    const missingPassword = await login(email, PASSWORD);
+    const unknownEmail = await login('nobody-nopass@auth.test', PASSWORD);
+
+    expect(missingPassword.status).toBe(400);
+    expect(missingPassword.body.success).toBe(false);
+    expect(missingPassword.body.statusCode).toBe(400);
+    expect(missingPassword.body.message).toBe(unknownEmail.body.message);
+    expect(missingPassword.body.data).toBeUndefined();
+    expect(await LoginAttempt.countDocuments({ email })).toBe(1);
+
+    for (let attempt = 2; attempt <= 5; attempt++) {
+      const res = await login(email, PASSWORD);
+      expect(res.status).toBe(400);
+    }
+
+    const locked = await login(email, PASSWORD);
+    expect(locked.status).toBe(429);
+    expect(await LoginAttempt.countDocuments({ email })).toBe(5);
+  });
+
+  it('change-password for a user with no stored password is rejected, not a 500', async () => {
+    const email = 'nopassword-change@auth.test';
+    const user = await User.create({
+      name: 'No Password',
+      email,
+      role: 'user',
+    });
+    const { accessToken } = generateToken({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    const res = await request(app)
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ oldPassword: 'Old!Pass1', newPassword: 'New!Pass2' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('Your old password is incorrect');
+    expect((await User.findOne({ email }).lean()).password).toBeUndefined();
   });
 
   it('POST /auth/logout works without a token', async () => {
