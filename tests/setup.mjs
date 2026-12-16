@@ -4,9 +4,18 @@ import { afterAll, beforeAll, inject, vi } from 'vitest';
 // src/app/config/env.ts throws at import if any of these is missing, so they
 // must be set before any test file imports the app.
 const mongoUri = inject('mongoUri');
+
+// Replica-set URIs carry ?replicaSet=... . The database name has to land in
+// the path; appending it would bury the name inside the query string.
+const databaseUrl = (uri, dbName) => {
+  const url = new URL(uri);
+  url.pathname = `/${dbName}`;
+  return url.toString();
+};
+
 Object.assign(process.env, {
   PORT: '0',
-  DB_URL: `${mongoUri.replace(/\/?$/, '/')}test-${randomUUID()}`,
+  DB_URL: databaseUrl(mongoUri, `test-${randomUUID()}`),
   NODE_ENV: 'development',
   BCRYPT_SALT_ROUND: '4',
   JWT_ACCESS_SECRET: 'test-access-secret',
