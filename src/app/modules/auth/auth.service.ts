@@ -11,6 +11,21 @@ import {
   MAX_FAILED_LOGINS,
 } from './auth.model';
 
+// bcrypt.compare rejects with "Illegal arguments: string, undefined" when the
+// stored hash is missing. password is optional on the user schema, so a
+// missing hash is a mismatch: login and change-password answer the same way
+// they do for a wrong password, instead of returning 500.
+const passwordsMatch = async (
+  plain: unknown,
+  hash: unknown
+): Promise<boolean> => {
+  if (typeof plain !== 'string' || typeof hash !== 'string') {
+    return false;
+  }
+
+  return bcrypt.compare(plain, hash);
+};
+
 // create user==>
 const createUser = async (payload: Partial<IUser>) => {
   const isExist = await User.findOne({ email: payload.email });
@@ -53,12 +68,7 @@ const loginUser = async (payload: Partial<IUser>) => {
 
   const isExist = await User.findOne({ email: payload.email });
 
-  const passwordMatch =
-    !!isExist &&
-    (await bcrypt.compare(
-      payload.password as string,
-      isExist?.password as string
-    ));
+  const passwordMatch = await passwordsMatch(payload.password, isExist?.password);
 
   // Unknown email and wrong password get the same answer, so the login form
   // cannot be used to discover which emails have accounts ==>
@@ -128,7 +138,7 @@ const changePassword = async (payload: {
 
   const userData = isExist?.toObject();
 
-  const isPasswordMatched = await bcrypt.compare(
+  const isPasswordMatched = await passwordsMatch(
     payload.oldPassword,
     userData.password
   );
@@ -141,7 +151,7 @@ const changePassword = async (payload: {
     );
   }
 
-  const isNewPasswordIsSameAsOldPassword = await bcrypt.compare(
+  const isNewPasswordIsSameAsOldPassword = await passwordsMatch(
     payload.newPassword,
     userData?.password
   );
