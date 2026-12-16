@@ -160,7 +160,12 @@ const updateBlog = async (_id: string, payload: Partial<IBlog>) => {
       payload.isPublished = Boolean(payload.status === 'PUBLISHED');
     }
 
-    // single-doc update is atomic in mongo — no transaction needed
+    const hasExplicitTimestamp =
+      payload.createdAt !== undefined || payload.updatedAt !== undefined;
+
+    // single-doc update is atomic in mongo — no transaction needed.
+    // createdAt is immutable and updatedAt is rewritten to now unless
+    // timestamps are skipped. An explicit date must be stored as sent.
     const response = await Blog.findOneAndUpdate(
       { _id },
       { ...payload },
@@ -168,6 +173,9 @@ const updateBlog = async (_id: string, payload: Partial<IBlog>) => {
         returnDocument: 'after',
         runValidators: true,
         session,
+        ...(hasExplicitTimestamp
+          ? { timestamps: false, overwriteImmutable: true }
+          : {}),
       }
     );
 
